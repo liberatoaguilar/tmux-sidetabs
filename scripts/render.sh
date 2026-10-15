@@ -22,6 +22,12 @@
 #   <summary lines>                 under the ACTIVE window only
 # State colors (nord by default): bell = red, flag = user preset, active = teal, activity = yellow text, idle = grey. Precedence: bell > flag > active > activity. Only the number is bold.
 
+# LINES below is our frame buffer, but bash 5 ships checkwinsize ON and
+# rewrites LINES (element 0) with the pane height after every external command,
+# so the header row became e.g. "51" on Linux. bash 3.2 has the option off by
+# default; turning it off here makes both behave the same.
+shopt -u checkwinsize 2>/dev/null || true
+
 CURRENT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
 source "$CURRENT_DIR/variables.sh"
 source "$CURRENT_DIR/helpers.sh"

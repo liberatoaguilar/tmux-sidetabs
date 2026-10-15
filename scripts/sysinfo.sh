@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compact system info for the tmux status bar (macOS), with Nerd Font icons:
+# Compact system info for the tmux status bar (macOS; Linux via /proc), with Nerd Font icons:
 #   U+F0E4 (tachometer) load · U+F2DB (microchip) memory% · U+F0A0 (hdd) disk%
 # Referenced from the status line via #(...). Always prints something; never errors.
 #
@@ -24,6 +24,8 @@ SEP="$(printf '\xee\x82\xb1')"         # U+E0B1 thin powerline separator
 print_load() {
     local load
     load="$(sysctl -n vm.loadavg 2>/dev/null | awk '{print $2}')"
+    # Linux: no vm.loadavg sysctl; the 1-minute average is /proc/loadavg's first field.
+    [ -z "$load" ] && [ -r /proc/loadavg ] && load="$(awk '{print $1}' /proc/loadavg 2>/dev/null)"
     [ -z "$load" ] && load="?"
     printf '%s %s' "$ICON_LOAD" "$load"
 }
@@ -40,6 +42,12 @@ print_mem() {
         comp="$(field 'occupied by compressor:')";    : "${comp:=0}"
         used=$(( (active + wired + comp) * pagesize ))
         [ "$used" -gt 0 ] && mem="$(( used * 100 / total ))%"
+    elif [ -r /proc/meminfo ]; then
+        # Linux: no hw.memsize/vm_stat. Used = MemTotal - MemAvailable, the
+        # kernel's own estimate (excludes reclaimable cache, like the macOS sum).
+        mem="$(awk '/^MemTotal:/{t=$2} /^MemAvailable:/{a=$2}
+            END{ if (t > 0 && a != "") printf "%d%%", (t - a) * 100 / t; else print "?" }' /proc/meminfo 2>/dev/null)"
+        [ -z "$mem" ] && mem="?"
     fi
     printf '%s %s' "$ICON_MEM" "$mem"
 }
