@@ -760,6 +760,16 @@ mouse_reader() {
     done
 }
 
+# Setup is done: from here on this shell's stderr goes to /dev/null, not the
+# pane. It is the same failure class as the frame draw (see the main loop): a
+# builtin error from this long-lived shell — arithmetic on a garbage option, a
+# here-string temp file failing — written while the pty is stalled can be
+# interrupted by a signal, and its unsent text then replays from every later
+# $(...) child, forever. And nothing written to stderr from here is ever
+# useful output: in a 20-column sidebar it is only garbage over the frame. Set
+# before the mouse reader starts, so that long-lived child inherits it too.
+exec 2>/dev/null
+
 # In mouse mode a background reader consumes clicks; the main loop just redraws on
 # a timer, woken early by refresh.sh's USR1 for instant updates on window
 # switches, bells, renames, etc.
