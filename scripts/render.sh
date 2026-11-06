@@ -736,7 +736,9 @@ build_lines() {
 }
 
 # Paint LINES[] over the previous frame. Only ever run as `( draw_lines )`
-# from the main loop, never directly in this shell — see the comment there.
+# from the main loop, never directly in this shell, and builtins only: forking
+# anything here would let its SIGCHLD interrupt the frame write — see the
+# comment at the main loop.
 draw_lines() {
     printf '\033[H'
     local line
@@ -781,9 +783,11 @@ mouse_reader() {
 # builtin error from this long-lived shell — arithmetic on a garbage option, a
 # here-string temp file failing — written while the pty is stalled can be
 # interrupted by a signal, and its unsent text then replays from every later
-# $(...) child, forever. And nothing written to stderr from here is ever
-# useful output: in a 20-column sidebar it is only garbage over the frame. Set
-# before the mouse reader starts, so that long-lived child inherits it too.
+# forked child that exits as bash, forever. It also swallows the "Killed: 9"
+# bash prints when the USR1 trap KILLs a sleep (see the trap). And nothing
+# written to stderr from here is ever useful output: in a 20-column sidebar it
+# is only garbage over the frame. Set before the mouse reader starts, so that
+# long-lived child inherits it too.
 exec 2>/dev/null
 
 # In mouse mode a background reader consumes clicks; the main loop just redraws on
@@ -816,28 +820,37 @@ RULE_WIDTH=""; RULE_LINE=""
 #
 # The frame is drawn from a SUBSHELL, and that is load-bearing: this
 # long-lived shell must never write to the terminal itself. bash 3.2 installs
-# trap handlers without SA_RESTART, so a USR1 arriving while a frame write is
-# blocked on a full pty (tmux busy, output stopped, a slow client) failed that
-# printf with "write error: Interrupted system call" — and, when the error
+# its signal handlers without SA_RESTART — our traps, and its own internal
+# SIGCHLD handler too — so a USR1 (or a SIGCHLD) arriving while a frame write
+# was blocked on a full pty (tmux busy, output stopped, a slow client) failed
+# that printf with "write error: Interrupted system call". When the error
 # message about it was interrupted on its way out too, bash kept the unsent
-# message in this shell's stdio state. From then on EVERY builtin $(...) child
-# (function calls, $(echo), $(printf …) — ~20 per tick across read_state,
-# is_visible and build_lines) inherited it and re-printed that same stale
-# error into the sidebar on exit, every tick, forever; only a respawn cleared
-# it. ($(...) that execs an external binary doesn't: exec discards the
-# inherited stdio.) The subshell fixes it from three directions:
+# message in this shell's stdio state, and from then on every forked child
+# that exits as bash rather than exec'ing something — a function call or
+# builtin in $(...), a pipeline, a process substitution (the summary and
+# command-map pipelines, the `< <(tmux list-windows …)` loops) — inherited it
+# and re-printed that same stale error into the sidebar on exit: a handful of
+# lines per tick, more as further stale messages stacked up, forever; only a
+# respawn cleared it. (A $(...) that is just one external command — all of
+# read_state's — execs it directly, and exec discards the inherited stdio.)
+# The subshell fixes it from three directions:
 #   - It has its own pid, and refresh.sh signals only ours ($$, published as
-#     @sidetabs_render_pid), so USR1 never reaches the write; caught signals
-#     reset to default in a subshell, so nothing else we trap can either. The
-#     wake is not lost: it is held until the subshell exits (see above).
+#     @sidetabs_render_pid), so USR1 never reaches the write, and our other
+#     traps reset to default in a subshell. bash's internal SIGCHLD handler
+#     does NOT reset — the subshell keeps it — so this holds only because
+#     draw_lines forks nothing: no child of its own, no SIGCHLD. Keep it that
+#     way (builtins only). The wake is not lost: it is held until the
+#     subshell exits (see above).
 #   - If a draw ever does fail, the dirty stdio state dies with the subshell
-#     instead of poisoning every later $(...) here, and the next tick repaints
+#     instead of poisoning every later fork here, and the next tick repaints
 #     the whole frame (home, clear-to-EOL per line, clear below), so it
 #     self-heals.
-#   - 2>/dev/null keeps such a one-off error out of the sidebar itself.
-# Cost: one fork per tick, next to the ~20 build_lines already makes. The
-# startup escape writes above go out the same way for the same reason; a
-# poisoned parent never recovers.
+#   - 2>/dev/null keeps such a one-off error out of the sidebar itself (as
+#     does the stderr redirect after setup, which covers the rest of this
+#     shell).
+# Cost: one extra fork per tick, on top of the five or so each rebuild
+# already makes. The startup escape writes above go out the same way for the
+# same reason; a poisoned parent never recovers.
 while true; do
     WOKEN=0
     read_state
