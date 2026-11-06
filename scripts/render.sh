@@ -57,13 +57,21 @@ fi
 # USR1 = "state changed, redraw now". The trap marks the wake AND kills the
 # in-flight sleep so a signal landing between the visibility check and `wait`
 # can't be swallowed by the no-op-trap race (`wait` would block the full
-# interval with the signal already consumed). Known microscopic hazard: between
-# `wait` reaping the child and SLEEP_PID being cleared, the trap could kill a
-# reused PID — accepted; bash 3.2 offers no atomic alternative (no sub-second
-# read -t for a self-pipe), and the window is a single statement wide.
+# interval with the signal already consumed). The kill is KILL, not the default
+# TERM: for a moment after the fork the sleep child is still a copy of this
+# shell, carrying our TERM trap until it execs `sleep`, and a TERM landing in
+# that moment is swallowed — the child then sleeps the full interval. KILL
+# can't be caught. (bash reports a background job that dies of KILL — "Killed:
+# 9" — which is one reason stderr goes to /dev/null once setup is done; TERM
+# deaths it keeps quiet about.) Known microscopic hazard: between `wait`
+# reaping the child and SLEEP_PID being cleared, the trap could signal a reused
+# PID — and that signal is now a KILL the victim can't catch or ignore, where
+# it used to be a TERM. Accepted for the same reasons as before: bash 3.2
+# offers no atomic alternative (no sub-second read -t for a self-pipe), and the
+# window is a single statement wide.
 WOKEN=0
 SLEEP_PID=""
-trap 'WOKEN=1; [ -n "$SLEEP_PID" ] && kill "$SLEEP_PID" 2>/dev/null' USR1
+trap 'WOKEN=1; [ -n "$SLEEP_PID" ] && kill -KILL "$SLEEP_PID" 2>/dev/null' USR1
 
 set_pane_option "$MY_PANE_ID" "$RENDER_PID_OPTION" "$$"
 
@@ -581,14 +589,22 @@ is_visible() {
     [ "$(server_client_count)" = "0" ]
 }
 
-# Sleep $1 seconds, waking early on USR1. The trap kills the sleep child, so a
-# signal that lands anywhere after WOKEN was cleared — including between the
-# WOKEN check below and `wait` — still interrupts. The post-spawn WOKEN check
-# covers a signal that fired before the child existed for the trap to kill.
+# Sleep $1 seconds, waking early on USR1. A wake that is already recorded
+# returns before forking anything: typically a USR1 that bash held while this
+# shell waited on a foreground child (a $(...) in the build, the draw
+# subshell) and ran the trap for once that child exited — too late to have a
+# sleep to kill, so WOKEN=1 is all it leaves. Forking a sleep only to kill it
+# was how that wake used to get lost (see the trap: the TERM landed before the
+# child had exec'd and was swallowed). Past the fork, the trap kills the sleep
+# child, so a signal that lands anywhere up to and during `wait` still
+# interrupts; the post-spawn WOKEN check covers one that fired between the
+# check above and SLEEP_PID being set, when the trap had no child to kill.
+# Both kills are KILL, for the reason given at the trap.
 interruptible_sleep() {
+    [ "$WOKEN" = "1" ] && return 0
     sleep "$1" &
     SLEEP_PID=$!
-    [ "$WOKEN" = "1" ] && kill "$SLEEP_PID" 2>/dev/null
+    [ "$WOKEN" = "1" ] && kill -KILL "$SLEEP_PID" 2>/dev/null
     wait "$SLEEP_PID" 2>/dev/null
     SLEEP_PID=""
 }
@@ -784,16 +800,19 @@ RULE_WIDTH=""; RULE_LINE=""
 
 # Main loop. Every iteration rebuilds and redraws; only the sleep differs:
 # visible sidebars tick fast (live timers, activity), hidden ones sleep
-# HIDDEN_TICK_SECS and are woken early by refresh.sh's USR1. Rebuilding
-# unconditionally means a USR1 can never be LOST — one landing anywhere in the
-# iteration either kills the in-flight sleep (trap) or leaves WOKEN=1 so
-# interruptible_sleep returns immediately; worst case is one redundant rebuild.
-# (One landing while this shell waits on a foreground child — any $(...) in
-# the build, or the draw subshell below — is held by bash until that child
-# exits, and then runs the trap, so it still ends up as WOKEN=1.)
-# It also makes the hidden tick a true staleness bound after a swallowed
-# debounced signal, and guarantees a freshly spawned sidebar draws (and writes
-# its mouse rowmap) before its first sleep.
+# HIDDEN_TICK_SECS and are woken early by refresh.sh's USR1. Two things keep a
+# USR1 from being LOST. A USR1 that lands during the sleep KILLs it (trap).
+# One that lands anywhere else in the iteration — including one bash holds
+# while this shell waits on a foreground child (any $(...) in the build, or the
+# draw subshell below) and runs the trap for once that child exits — leaves
+# WOKEN=1, and interruptible_sleep then returns without sleeping at all; the
+# next iteration rebuilds unconditionally. Worst case is one redundant rebuild.
+# Both halves matter: before interruptible_sleep checked WOKEN ahead of the
+# fork and killed with KILL, a held wake could be swallowed and a hidden
+# sidebar sat stale for the full HIDDEN_TICK_SECS (tests/render_wake_smoke.sh).
+# Rebuilding unconditionally also makes the hidden tick a true staleness bound
+# after a swallowed debounced signal, and guarantees a freshly spawned sidebar
+# draws (and writes its mouse rowmap) before its first sleep.
 #
 # The frame is drawn from a SUBSHELL, and that is load-bearing: this
 # long-lived shell must never write to the terminal itself. bash 3.2 installs
@@ -810,7 +829,7 @@ RULE_WIDTH=""; RULE_LINE=""
 #   - It has its own pid, and refresh.sh signals only ours ($$, published as
 #     @sidetabs_render_pid), so USR1 never reaches the write; caught signals
 #     reset to default in a subshell, so nothing else we trap can either. The
-#     wake is not lost: see the parenthesis above.
+#     wake is not lost: it is held until the subshell exits (see above).
 #   - If a draw ever does fail, the dirty stdio state dies with the subshell
 #     instead of poisoning every later $(...) here, and the next tick repaints
 #     the whole frame (home, clear-to-EOL per line, clear below), so it
