@@ -79,15 +79,20 @@ MOUSE_READER_PID=""
 if [ "$MOUSE_ON" = "on" ]; then
     SAVED_STTY="$(stty -g 2>/dev/null || true)"
     stty -echo -icanon min 1 time 0 2>/dev/null || true
-    printf '\033[?1000h\033[?1006h'
+    # From a subshell, like every terminal write this long-lived shell makes:
+    # see the frame draw in the main loop for why the parent never writes.
+    ( printf '\033[?1000h\033[?1006h' ) 2>/dev/null
     # The background mouse_reader (started before the main loop) consumes clicks;
     # the main loop is free to redraw on a timer. They must be separate: bash 3.2
     # has no sub-second read -t, and a blocking read ignores USR1 — so a single
     # read-driven loop can't also redraw on the 0.5s tick / refresh events.
 fi
 
-# Hide cursor; restore cursor + mouse + tty on exit.
-printf '\033[?25l'
+# Hide cursor; restore cursor + mouse + tty on exit. The hide goes out from a
+# subshell for the same reason as the frame draw (main loop). The cleanup
+# writes stay in the parent: it is exiting, so a failed write there has no
+# later command substitutions left to poison.
+( printf '\033[?25l' ) 2>/dev/null
 cleanup() {
     printf '\033[?25h'
     [ "$MOUSE_ON" = "on" ] && printf '\033[?1000l\033[?1006l'
@@ -714,6 +719,8 @@ build_lines() {
     [ "$MOUSE_ON" = "on" ] && write_rowmap
 }
 
+# Paint LINES[] over the previous frame. Only ever run as `( draw_lines )`
+# from the main loop, never directly in this shell — see the comment there.
 draw_lines() {
     printf '\033[H'
     local line
@@ -771,15 +778,43 @@ RULE_WIDTH=""; RULE_LINE=""
 # unconditionally means a USR1 can never be LOST — one landing anywhere in the
 # iteration either kills the in-flight sleep (trap) or leaves WOKEN=1 so
 # interruptible_sleep returns immediately; worst case is one redundant rebuild.
+# (One landing while this shell waits on a foreground child — any $(...) in
+# the build, or the draw subshell below — is held by bash until that child
+# exits, and then runs the trap, so it still ends up as WOKEN=1.)
 # It also makes the hidden tick a true staleness bound after a swallowed
 # debounced signal, and guarantees a freshly spawned sidebar draws (and writes
 # its mouse rowmap) before its first sleep.
+#
+# The frame is drawn from a SUBSHELL, and that is load-bearing: this
+# long-lived shell must never write to the terminal itself. bash 3.2 installs
+# trap handlers without SA_RESTART, so a USR1 arriving while a frame write is
+# blocked on a full pty (tmux busy, output stopped, a slow client) failed that
+# printf with "write error: Interrupted system call" — and, when the error
+# message about it was interrupted on its way out too, bash kept the unsent
+# message in this shell's stdio state. From then on EVERY builtin $(...) child
+# (function calls, $(echo), $(printf …) — ~20 per tick across read_state,
+# is_visible and build_lines) inherited it and re-printed that same stale
+# error into the sidebar on exit, every tick, forever; only a respawn cleared
+# it. ($(...) that execs an external binary doesn't: exec discards the
+# inherited stdio.) The subshell fixes it from three directions:
+#   - It has its own pid, and refresh.sh signals only ours ($$, published as
+#     @sidetabs_render_pid), so USR1 never reaches the write; caught signals
+#     reset to default in a subshell, so nothing else we trap can either. The
+#     wake is not lost: see the parenthesis above.
+#   - If a draw ever does fail, the dirty stdio state dies with the subshell
+#     instead of poisoning every later $(...) here, and the next tick repaints
+#     the whole frame (home, clear-to-EOL per line, clear below), so it
+#     self-heals.
+#   - 2>/dev/null keeps such a one-off error out of the sidebar itself.
+# Cost: one fork per tick, next to the ~20 build_lines already makes. The
+# startup escape writes above go out the same way for the same reason; a
+# poisoned parent never recovers.
 while true; do
     WOKEN=0
     read_state
     VISIBLE=0; is_visible && VISIBLE=1
     build_lines
-    draw_lines
+    ( draw_lines ) 2>/dev/null
     if [ "$VISIBLE" = "1" ]; then
         interruptible_sleep 0.5
     else
