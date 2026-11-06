@@ -6,10 +6,12 @@
 # handlers without SA_RESTART. A USR1 landing while draw_lines' printf was
 # blocked on a full pty made the write fail with EINTR, and the error message
 # about it was itself interrupted on its way out. bash 3.2 keeps that unsent
-# message in the long-lived shell's stdio state, so EVERY later builtin $(...)
-# child (function calls, $(echo), …) re-printed the same stale
-# "line N: printf: write error: Interrupted system call" into the sidebar —
-# ~20 lines per 0.5s tick, forever, until a respawn.
+# message in the long-lived shell's stdio state, so every later forked child
+# that exits as bash rather than exec'ing something — a function call or
+# builtin in $(...), a pipeline, a process substitution — re-printed the same
+# stale "line N: printf: write error: Interrupted system call" into the
+# sidebar: several lines per 0.5s tick, more as further stale messages stacked
+# up, forever, until a respawn.
 #
 # How we make the write block WITHOUT freezing the server: XOFF (C-s) sent to
 # the sidebar pane makes the pty line discipline (IXON) stop output, while the
@@ -18,12 +20,14 @@
 # server instead (kill -STOP) would hang render in a tmux client call long
 # before any printf, and this test would pass on broken code.
 #
-# FOUR signals, not "a few": on the unfixed loop each USR1 advances a blocked
-# write by one step (a short write, then EINTR on the frame, then EINTR on the
-# error message about it), and the poison only survives if the LAST signal
-# lands on the error message — an error message that does get out flushes the
-# stale ones with it. Four lands there whether the first blocked write had
-# already copied some bytes (3 steps per poison) or not (2 steps per poison).
+# FOUR signals, not "a few": on the unfixed loop each USR1 advances the blocked
+# write by one step, in cycles of three — a short write, then EINTR on the
+# frame write, then EINTR on the error message about it, which is what leaves
+# a stale message behind. The poison then survives UNLESS a later error
+# message gets out: one that does flushes the stale ones out with it and the
+# loop recovers. Measured here, 3, 4, 6 and 7 signals leave it poisoned and 2,
+# 5 and 8 don't. Four still poisons if a cycle ever skips the short write (two
+# steps per cycle), so it doesn't hinge on how full the queue was.
 #
 # Detection reads the pane's raw output stream (pipe-pane), not just the
 # screen: each redraw wipes whatever error lines are still on screen below the
@@ -48,6 +52,38 @@ pass() { echo "PASS: $*"; }
 
 raw_size()   { wc -c < "$RAW" | tr -d ' '; }
 raw_errors() { LC_ALL=C grep -a -c 'write error' "$RAW" || true; }
+
+now_ms() {
+    if command -v perl >/dev/null 2>&1; then
+        perl -MTime::HiRes=time -e 'printf "%d\n", time()*1000'
+    else
+        echo $(( $(date +%s) * 1000 ))
+    fi
+}
+
+# "pid command" of every child of $1, sampled for $2 seconds, deduplicated.
+children_over() {
+    local ppid="$1" secs="$2" end
+    end=$(( $(now_ms) + secs * 1000 ))
+    while [ "$(now_ms)" -lt "$end" ]; do
+        ps -ax -o pid=,ppid=,command= 2>/dev/null \
+            | awk -v p="$ppid" '$2 == p { $2 = ""; print }'
+    done | sort -u
+}
+
+# Parked in a blocked frame write: across a whole second render has at most
+# ONE child and no sleep. The unfixed loop blocks in printf itself (no
+# children); the fixed one waits on its draw subshell (that one child). A loop
+# still ticking spawns a sleep plus tmux / $(...) children every tick — and if
+# the USR1s below landed there instead, in `wait`, they would only cut a sleep
+# short and the test would pass on broken code.
+parked_in_write() {
+    local kids n
+    kids="$(children_over "$1" 1)"
+    n="$(printf '%s' "$kids" | grep -c . || true)"
+    [ "$n" -le 1 ] || return 1
+    ! printf '%s\n' "$kids" | grep -Eq '^ *[0-9]+ +sleep( |$)'
+}
 
 # --- Setup: detached server, plugin, several windows (bigger frames) ---------
 # Zero clients on the server => the ACTIVE window's sidebar counts as visible
@@ -83,12 +119,17 @@ pass "setup: sidebar $sb, render pid $rp, tty $tty (ixon on), output piped"
 
 # --- Stall the sidebar's output, then signal render while its write blocks ---
 tmux -L "$SOCKET" send-keys -t "$sb" C-s      # XOFF: pty stops draining output
-sleep 1
+sleep 0.5                                     # let output already read by tmux land
 s1="$(raw_size)"
-sleep 2                                       # >= 6 ticks in all: queue fills, printf blocks
+parked=0
+for i in 1 2 3 4 5 6 7 8; do                  # a few ticks fill the queue, then printf blocks
+    if parked_in_write "$rp"; then parked=1; break; fi
+done
 s2="$(raw_size)"
 [ "$s1" = "$s2" ] || fail "setup: XOFF did not stall the pane ($s1 -> $s2 bytes); nothing would block"
-pass "XOFF stalled the sidebar's output"
+[ "$parked" = "1" ] \
+    || fail "setup: render never parked in a blocked write (still ticking under XOFF); the USR1s would land in wait"
+pass "XOFF stalled the sidebar and render is parked in a blocked write (no new children for 1s)"
 
 for i in 1 2 3 4; do
     kill -USR1 "$rp" 2>/dev/null || true      # what refresh.sh does on every hook
