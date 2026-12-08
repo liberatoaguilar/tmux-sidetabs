@@ -583,9 +583,14 @@ clock while installed.
   total. Untagged windows, and tags with reset day `0`, never auto-reset.
 - **Assign client / register repo** (`M-t` → the two bottom entries): "assign
   client…" opens a submenu built from `@sidetabs-timer-tags-file` — one entry
-  per row (label, marked "(current)" for the window's assigned tag), plus an
-  "untagged (clear)" entry — and picking one sets or clears
-  `@sidetabs_timer_tag`. tmux has no native nested menu, so this submenu is a
+  per row (label, marked "(current)" for the window's assigned tag), plus a
+  fixed "don't track" entry and an "untagged (clear)" entry — and picking one
+  sets or clears `@sidetabs_timer_tag`. "don't track" (shortcut `-`, shown even
+  without a tags file) stores the reserved tag `untracked`: the timer behaves
+  as usual (it never auto-resets), but `aguilabs hours push` skips that time —
+  no rows written, no abort — whereas plain untagged time still stops the push.
+  A tags-file row for `untracked` is ignored, and "register repo…" is hidden on
+  an untracked window. tmux has no native nested menu, so this submenu is a
   second `display-menu` opened by the first menu's item. "register repo for
   `<label>`…" only appears once the window is tagged **and** the tags file
   exists (it stays hidden for non-aguilabs users); picking it shells out in

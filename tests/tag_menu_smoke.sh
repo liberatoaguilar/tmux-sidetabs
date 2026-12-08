@@ -32,10 +32,13 @@ w0="$(tmux -L "$SOCKET" list-windows -t main -F '#{window_id}' | sed -n 1p)"
 #    current (window is untagged), on key 0.
 tmux -L "$SOCKET" run-shell "$PLUGIN_DIR/scripts/tag_picker.sh --print $w0 > $PICKOUT"
 n="$(grep -c . "$PICKOUT" || true)"
-[ "$n" = "1" ] || fail "tag_picker --print with no tags file: expected 1 item, got $n"
+[ "$n" = "2" ] || fail "tag_picker --print with no tags file: expected 2 items (don't track + clear), got $n"
+grep -q "^-	untracked	don't track$" "$PICKOUT" || fail "don't track entry missing/mislabeled with no tags file: $(cat "$PICKOUT")"
+[ "$(sed -n 1p "$PICKOUT" | cut -f2)" = "untracked" ] || fail "don't track is not above the clear entry"
 grep -q '^0	none	' "$PICKOUT" || fail "clear entry not on key 0: $(cat "$PICKOUT")"
-grep -q '(current)' "$PICKOUT" || fail "clear entry not marked current on an untagged window"
-pass "tag_picker --print with no tags file: only the clear entry"
+[ "$(grep -c '(current)' "$PICKOUT")" = "1" ] || fail "expected exactly one (current) on an untagged window"
+awk -F'\t' '$2 == "none"' "$PICKOUT" | grep -q '(current)' || fail "clear entry not marked current on an untagged window"
+pass "tag_picker --print with no tags file: don't track + clear entries"
 
 # 3. Write a tags file (note.sh/timer_restore_smoke.sh convention: #-comment
 #    header, tag<TAB>label<TAB>reset_day). Also throws in a blank line, to
@@ -47,14 +50,14 @@ pass "tag_picker --print with no tags file: only the clear entry"
 printf '# tag\tlabel\treset_day\n\ncust-A\tClient A\t15\ncust-B\tClient B\t1\n' > "$TMPTAGS"
 tmux -L "$SOCKET" run-shell "$PLUGIN_DIR/scripts/tag_picker.sh --print $w0 > $PICKOUT"
 n="$(grep -c . "$PICKOUT" || true)"
-[ "$n" = "3" ] || fail "tag_picker --print: expected 3 items (2 tags + clear), got $n"
+[ "$n" = "4" ] || fail "tag_picker --print: expected 4 items (2 tags + don't track + clear), got $n"
 grep -q $'\tcust-A\tClient A$' "$PICKOUT" || fail "cust-A row missing/mislabeled: $(cat "$PICKOUT")"
 grep -q $'\tcust-B\tClient B$' "$PICKOUT" || fail "cust-B row missing/mislabeled: $(cat "$PICKOUT")"
 if awk -F'\t' '$2 != "none"' "$PICKOUT" | grep -q '(current)'; then
   fail "a tag row is marked current before any tag is assigned"
 fi
 nkeys="$(cut -f1 "$PICKOUT" | sort -u | grep -c . || true)"
-[ "$nkeys" = "3" ] || fail "tag_picker shortcut keys not unique: $nkeys distinct of 3"
+[ "$nkeys" = "4" ] || fail "tag_picker shortcut keys not unique: $nkeys distinct of 4"
 pass "tag_picker --print lists tags-file rows + clear entry, keys unique"
 
 # 4. tag_set writes @sidetabs_timer_tag; tag_picker then marks that row (only
@@ -243,7 +246,7 @@ printf '# tag\tlabel\treset_day\n%s\tGood Client\t15\n27909867-8d0a 4764\tSpacey
   "$UUIDTAG" "$SENTINEL" > "$TMPTAGS"
 tmux -L "$SOCKET" run-shell "$PLUGIN_DIR/scripts/tag_picker.sh --print $w0 > $PICKOUT"
 n="$(grep -c . "$PICKOUT" || true)"
-[ "$n" = "2" ] || fail "unusable rows still pickable: expected 2 items (1 tag + clear), got $n: $(cat "$PICKOUT")"
+[ "$n" = "3" ] || fail "unusable rows still pickable: expected 3 items (1 tag + don't track + clear), got $n: $(cat "$PICKOUT")"
 grep -q "	${UUIDTAG}	Good Client" "$PICKOUT" || fail "well-formed uuid:uuid row rejected: $(cat "$PICKOUT")"
 [ "$(sed -n 1p "$PICKOUT" | cut -f1)" = "1" ] || fail "a skipped row burned a shortcut key: $(cat "$PICKOUT")"
 pass "tags rows that are not one safe sh word are skipped, not silently rewritten"
@@ -252,7 +255,7 @@ tmux -L "$SOCKET" run-shell "$PLUGIN_DIR/scripts/tag_picker.sh --print-items $w0
 if grep -q ';' "$ITEMSOUT"; then
   fail "a menu command string carries a shell metacharacter: $(cat "$ITEMSOUT")"
 fi
-[ "$(grep -c . "$ITEMSOUT" || true)" = "2" ] || fail "--print-items and --print disagree on entry count"
+[ "$(grep -c . "$ITEMSOUT" || true)" = "3" ] || fail "--print-items and --print disagree on entry count"
 idx=0
 while IFS= read -r cmdline; do
   idx=$((idx + 1))
@@ -301,7 +304,7 @@ pass "the menu subcommand takes no per-window lock (it blocks inside display-men
 #     unpickable, which is the very failure being fixed.
 printf '# tag\tlabel\treset_day\n-dashtag\tDash Tag\t15\nzz-cust\t-Corksplit\t26\n' > "$TMPTAGS"
 tmux -L "$SOCKET" run-shell "$PLUGIN_DIR/scripts/tag_picker.sh --print $w0 > $PICKOUT"
-[ "$(grep -c . "$PICKOUT" || true)" = "3" ] \
+[ "$(grep -c . "$PICKOUT" || true)" = "4" ] \
   || fail "dash-leading rows were dropped instead of guarded: $(cat "$PICKOUT")"
 while IFS= read -r line; do
   lbl="$(printf '%s\n' "$line" | cut -f3)"
@@ -321,5 +324,63 @@ esac
 [ "$(sed -n 1p "$PICKOUT" | cut -f2)" = "-dashtag" ] \
   || fail "guarding the label rewrote the tag the entry assigns: $(cat "$PICKOUT")"
 pass "dash-leading labels stay pickable but can no longer be parsed as display-menu flags"
+
+# 13. The reserved "don't track" tag.
+#     Entry is on its own key (not 1-9a-z, not 0), suffixed (current) only when
+#     the window carries the tag, runs tag_set.sh <wid> untracked, and a
+#     tags-file row for the reserved tag is skipped so the entry shows once.
+#     The apostrophe lives only in the LABEL (literal argv); the command string
+#     that sh re-parses must stay free of it.
+printf '# tag\tlabel\treset_day\ncust-A\tClient A\t15\nuntracked\tSneaky\t0\n' > "$TMPTAGS"
+tmux -L "$SOCKET" run-shell "$PLUGIN_DIR/scripts/tag_set.sh $w0 none"
+tmux -L "$SOCKET" run-shell "$PLUGIN_DIR/scripts/tag_picker.sh --print $w0 > $PICKOUT"
+[ "$(awk -F'\t' '$2 == "untracked"' "$PICKOUT" | grep -c .)" = "1" ] \
+  || fail "reserved tag should appear exactly once: $(cat "$PICKOUT")"
+grep -q 'Sneaky' "$PICKOUT" && fail "tags-file row for the reserved tag was not skipped"
+key="$(awk -F'\t' '$2 == "untracked" {print $1}' "$PICKOUT")"
+case "$key" in
+  [1-9a-z0]|'') fail "don't track key '$key' collides with a tag/clear key" ;;
+esac
+[ "$(awk -F'\t' '$2 == "untracked"' "$PICKOUT" | grep -c '(current)' || true)" = "0" ] \
+  || fail "don't track marked current on an untagged window"
+tmux -L "$SOCKET" run-shell "$PLUGIN_DIR/scripts/tag_picker.sh --print-items $w0 > $ITEMSOUT"
+grep -q "tag_set.sh $w0 \"untracked\"" "$ITEMSOUT" || fail "no menu command writes the reserved tag: $(cat "$ITEMSOUT")"
+grep -q "'.*'.*'" "$ITEMSOUT" && fail "an apostrophe leaked into a command string: $(cat "$ITEMSOUT")"
+while IFS= read -r cmdline; do
+  case "$cmdline" in *untracked*) printf '%s\n' "$cmdline" > "$SRCCONF"; tmux -L "$SOCKET" source-file "$SRCCONF" ;; esac
+done < "$ITEMSOUT"
+sleep 0.5
+[ "$(winopt "$w0" @sidetabs_timer_tag)" = "untracked" ] \
+  || fail "picking don't track stored '$(winopt "$w0" @sidetabs_timer_tag)'"
+tmux -L "$SOCKET" run-shell "$PLUGIN_DIR/scripts/tag_picker.sh --print $w0 > $PICKOUT"
+awk -F'\t' '$2 == "untracked"' "$PICKOUT" | grep -q "don't track (current)" \
+  || fail "don't track not marked (current) on an untracked window: $(cat "$PICKOUT")"
+[ "$(grep -c '(current)' "$PICKOUT")" = "1" ] || fail "more than one (current) on an untracked window"
+# With no tags file at all the entry still exists.
+mv "$TMPTAGS" "${TMPTAGS}.bak"
+tmux -L "$SOCKET" run-shell "$PLUGIN_DIR/scripts/tag_picker.sh --print $w0 > $PICKOUT"
+mv "${TMPTAGS}.bak" "$TMPTAGS"
+grep -q "don't track (current)" "$PICKOUT" || fail "don't track missing with no tags file"
+pass "don't track: own key, (current), stores the reserved tag, deduped, quoting safe"
+
+# 14. Menu: register-repo item hidden on an untracked window (tags file present,
+#     window tagged) and register_repo.sh refuses it without touching the CLI.
+tmux -L "$SOCKET" run-shell "SIDETABS_TIMER_MENU_PRINT=1 '$PLUGIN_DIR/scripts/timer.sh' menu $w0 > $PICKOUT"
+grep -q 'assign client' "$PICKOUT" || fail "menu print broken: $(cat "$PICKOUT")"
+grep -q 'register repo' "$PICKOUT" && fail "register-repo item shown on an untracked window: $(cat "$PICKOUT")"
+FAKEBIN="${TMPDIR:-/tmp}/sidetabs_tagmenu_fakebin_$$"
+FAKEHIT="${TMPDIR:-/tmp}/sidetabs_tagmenu_fakehit_$$"
+trap 'cleanup; rm -rf "$ITEMSOUT" "$SRCCONF" "$SENTINEL" "$FAKEBIN" "$FAKEHIT"' EXIT
+mkdir -p "$FAKEBIN"
+printf '#!/bin/sh\necho called >> "%s"\n' "$FAKEHIT" > "$FAKEBIN/aguilabs"
+chmod +x "$FAKEBIN/aguilabs"
+tmux -L "$SOCKET" run-shell "PATH='$FAKEBIN:$PATH' '$PLUGIN_DIR/scripts/register_repo.sh' $w0" \
+  || fail "register_repo.sh on an untracked window exited nonzero"
+[ ! -e "$FAKEHIT" ] || fail "register_repo.sh passed the reserved tag to the aguilabs CLI"
+# Control: a real customer tag does reach the (fake) CLI, so the check above bites.
+tmux -L "$SOCKET" run-shell "$PLUGIN_DIR/scripts/tag_set.sh $w0 cust-A"
+tmux -L "$SOCKET" run-shell "PATH='$FAKEBIN:$PATH' '$PLUGIN_DIR/scripts/register_repo.sh' $w0"
+[ -e "$FAKEHIT" ] || fail "control: fake aguilabs was never reached for a real tag (test cannot detect a leak)"
+pass "register-repo hidden and refused on an untracked window"
 
 echo "ALL TAG MENU SMOKE TESTS PASSED"
