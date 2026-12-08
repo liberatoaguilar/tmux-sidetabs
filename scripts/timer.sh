@@ -567,7 +567,7 @@ menu)
         "assign client…"               t "run-shell -b '$CURRENT_DIR/tag_picker.sh $WID $ARG'"
     )
     mtag="$(get_window_option "$WID" "$TIMER_TAG_OPTION" "")"
-    if [ -n "$mtag" ] && [ "$mtag" != "-" ] && [ -f "$(tags_file)" ]; then
+    if [ -n "$mtag" ] && [ "$mtag" != "-" ] && [ "$mtag" != "$UNTRACKED_TAG" ] && [ -f "$(tags_file)" ]; then
         mlabel="$(tag_label "$mtag")"
         [ -n "$mlabel" ] || mlabel="$mtag"
         mlabel="$(printf '%s' "$mlabel" | tr '\011' ' ' | tr -d '\000-\037' | tr -s ' ')"

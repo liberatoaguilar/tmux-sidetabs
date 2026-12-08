@@ -258,4 +258,25 @@ sleep 0.5
     || fail "default (resurrect) mode stood down for a claimed generation"
 pass "resurrect path still restores after the fallback claimed the generation"
 
+# --- 8. The reserved `untracked` tag restores like any other ------------------
+# No special casing in timer_restore.sh: col 10 is seeded verbatim. Pinned so a
+# future "known tags only" filter cannot silently drop it.
+rowt 2026-08-20T09:00:00-0600 start      -  0  0  main untrk @120 /tmp untracked
+rowt 2026-08-20T09:01:00-0600 auto-pause t1 60 60 main untrk @120 /tmp untracked
+tmux -L "$SOCKET" new-window -t main -n untrk
+wu="$(winid untrk)"
+[ -n "$wu" ] || fail "setup: missing untrk window"
+tmux -L "$SOCKET" run-shell "$PLUGIN_DIR/scripts/timer_restore.sh"
+sleep 0.5
+[ "$(winopt "$wu" @sidetabs_timer_tag)" = "untracked" ] \
+    || fail "untrk tag: '$(winopt "$wu" @sidetabs_timer_tag)' (want untracked)"
+[ "$(winopt "$wu" @sidetabs_timer_acc)" = "60" ] || fail "untrk acc: '$(winopt "$wu" @sidetabs_timer_acc)' (want 60)"
+[ "$(winopt "$wu" @sidetabs_timer_last_reset)" = "2026-08-20" ] \
+    || fail "untrk last_reset: '$(winopt "$wu" @sidetabs_timer_last_reset)' (want 2026-08-20, derived like any tag)"
+rn="$(resets_for untrk)"
+tmux -L "$SOCKET" run-shell "SIDETABS_TIMER_TODAY=2026-12-20 '$PLUGIN_DIR/scripts/timer.sh' cycle-check $wu"
+sleep 0.3
+[ "$(resets_for untrk)" = "$rn" ] || fail "untrk auto-reset after restore"
+pass "the reserved untracked tag survives a restore"
+
 echo "ALL TIMER RESTORE TESTS PASSED"

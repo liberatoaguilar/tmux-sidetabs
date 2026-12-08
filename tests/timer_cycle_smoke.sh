@@ -83,7 +83,7 @@ pass "rollout seeding: last_reset seeded, existing total untouched, no reset log
 # 3. Boundary crossing on a RUNNING window: logged reset immediately followed
 #    by resume (D7), acc back to 0, timer still running afterward.
 # =============================================================================
-run "$PLUGIN_DIR/scripts/timer.sh toggle $wseed"   # pause -> run (real clock; tag's cs isn't stale yet vs 07-15)
+run "SIDETABS_TIMER_TODAY=2026-07-20 '$PLUGIN_DIR/scripts/timer.sh' toggle $wseed"   # pause -> run (faked date; tag's cs isn't stale yet vs 07-15)
 [ "$(winopt "$wseed" @sidetabs_timer_state)" = "run" ] || fail "seedwin: expected running before the boundary test"
 run "SIDETABS_TIMER_TODAY=2026-08-20 '$PLUGIN_DIR/scripts/timer.sh' cycle-check $wseed"   # cust-A cycle start now 08-15: stale
 [ "$(winopt "$wseed" @sidetabs_timer_last_reset)" = "2026-08-15" ] \
@@ -131,6 +131,24 @@ run "SIDETABS_TIMER_TODAY=2026-08-20 '$PLUGIN_DIR/scripts/timer.sh' toggle $wzer
 [ "$(resets_for zerowin)" = "0" ] || fail "zerowin: reset_day 0 fired a reset"
 [ -z "$(winopt "$wzero" @sidetabs_timer_last_reset)" ] || fail "zerowin: reset_day 0 still seeded last_reset"
 pass "reset_day 0 never resets and never seeds last_reset"
+
+# =============================================================================
+# 5b. The reserved `untracked` tag always has reset day 0, row or no row:
+#     it never auto-resets and never seeds last_reset, however far the fake
+#     dates span a boundary.
+# =============================================================================
+# A hand-written tags-file row for the reserved tag must not give it a reset
+# day either: tag_picker.sh ignores such a row, and so must the cycle logic.
+printf 'untracked\tSneaky\t15\n' >> "$TMPTAGS"
+wunt="$(newwin untrackedwin)"
+run "$PLUGIN_DIR/scripts/tag_set.sh $wunt untracked"
+[ "$(winopt "$wunt" @sidetabs_timer_tag)" = "untracked" ] || fail "untrackedwin: tag not stored"
+run "SIDETABS_TIMER_TODAY=2026-07-10 '$PLUGIN_DIR/scripts/timer.sh' toggle $wunt"
+run "SIDETABS_TIMER_TODAY=2026-08-20 '$PLUGIN_DIR/scripts/timer.sh' toggle $wunt"
+run "SIDETABS_TIMER_TODAY=2026-09-20 '$PLUGIN_DIR/scripts/timer.sh' cycle-check $wunt"
+[ "$(resets_for untrackedwin)" = "0" ] || fail "untrackedwin: reset fired for the reserved tag"
+[ -z "$(winopt "$wunt" @sidetabs_timer_last_reset)" ] || fail "untrackedwin: last_reset was seeded"
+pass "the reserved untracked tag never auto-resets"
 
 # =============================================================================
 # 6. Day-31 clamps onto Feb 28 in a non-leap year (2026). Seed far in the past

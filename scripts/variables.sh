@@ -115,6 +115,11 @@ TIMER_START_OPTION="@sidetabs_timer_start"  # epoch seconds when the running int
 TIMER_ACC_OPTION="@sidetabs_timer_acc"      # accumulated seconds from completed intervals
 TIMER_TAG_OPTION="@sidetabs_timer_tag"      # opaque attribution tag (customer[:project]); unset = untagged
 TIMER_LAST_RESET_OPTION="@sidetabs_timer_last_reset" # ISO date of the cycle start last reset for
+# Reserved tag: "don't track". Stored in TIMER_TAG_OPTION like a client tag, so it
+# lands in timelog col 10; the aguilabs CLI matches it exactly and skips that
+# time. It has no tags-file row (reset day 0, never auto-resets). Passes the
+# [A-Za-z0-9:._-] tag alphabet. Keep in step with UNTRACKED_TAG in aguilabs-cli.
+UNTRACKED_TAG="untracked"
 NOTE_OPTION="@sidetabs_note"                # free-text note; presence shows a glyph on the row
 
 # Agent status. Coding agents (Claude Code, codex, opencode) call

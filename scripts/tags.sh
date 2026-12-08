@@ -48,6 +48,9 @@ tags_list() {
 tag_reset_day() {
     local tag="$1" f day n
     f="$(tags_file)"
+    # The reserved untracked tag never auto-resets, even if a hand-written row
+    # for it carries a reset day (tag_picker.sh ignores that row too).
+    if [ "$tag" = "${UNTRACKED_TAG:-untracked}" ]; then echo 0; return 0; fi
     if [ -n "$tag" ] && [ "$tag" != "-" ] && [ -r "$f" ]; then
         day="$(awk -F'\t' -v t="$tag" \
             '!/^#/ && NF >= 3 && $1 == t { print $3; exit }' \

@@ -21,6 +21,12 @@ if [ -z "$tag" ] || [ "$tag" = "-" ]; then
     tmux display-message "sidetabs: window has no assigned client"
     exit 0
 fi
+# An untracked window belongs to no customer: never hand the reserved tag to
+# `aguilabs usage configure --customer`.
+if [ "$tag" = "$UNTRACKED_TAG" ]; then
+    tmux display-message "sidetabs: window is marked don't track"
+    exit 0
+fi
 # C2: split on the first ':' — the part before it is always the customer id,
 # whether the tag is customer-only or customer:project.
 customer="${tag%%:*}"

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # "Assign client…" submenu: a display-menu listing every tag from the tags
-# file (@sidetabs-timer-tags-file), one entry per row, plus an "untagged
-# (clear)" entry. tmux 3.6b has no native nested display-menu, so this script
+# file (@sidetabs-timer-tags-file), one entry per row, plus a fixed "don't
+# track" entry (reserved tag) and an "untagged (clear)" entry. tmux 3.6b has no native nested display-menu, so this script
 # IS the submenu — timer.sh's own menu opens it via a run-shell item (C7).
 # Cloned structurally from flag_picker.sh.
 # Usage: tag_picker.sh [--print|--print-items] [window_id] [client_name]
@@ -73,6 +73,9 @@ while IFS="$TAB" read -r rawtag rawlabel; do
     case "$tag" in
         ''|*[!A-Za-z0-9:._-]*) continue ;;
     esac
+    # The reserved tag has its own fixed entry below; a tags-file row for it
+    # would show it twice (and let a label rename it).
+    [ "$tag" = "$UNTRACKED_TAG" ] && continue
     i=$((i + 1))
     if [ "$i" -le 36 ]; then key="${KEYCHARS:$((i - 1)):1}"; else key=""; fi
     label="$(sanitize "$rawlabel")"
@@ -98,6 +101,16 @@ while IFS="$TAB" read -r rawtag rawlabel; do
     PRINTED="${PRINTED}${key}${TAB}${tag}${TAB}${label}
 "
 done < <(tags_list)
+
+# Fixed "don't track" entry, above the clear entry, shown with or without a
+# tags file. Key "-" cannot collide with the tag keys (1-9a-z) or "0". The
+# apostrophe is safe: it is only in the LABEL (literal argv); the command
+# string, which sh re-parses, carries only the alphabet-safe reserved tag.
+untrack_label="don't track"
+[ "$cur" = "$UNTRACKED_TAG" ] && untrack_label="${untrack_label} (current)"
+ITEMS+=("$untrack_label" "-" "run-shell -b '$CURRENT_DIR/tag_set.sh $WID \"$UNTRACKED_TAG\"'")
+PRINTED="${PRINTED}-${TAB}${UNTRACKED_TAG}${TAB}${untrack_label}
+"
 
 clear_label="untagged (clear)"
 { [ -z "$cur" ] || [ "$cur" = "-" ]; } && clear_label="${clear_label} (current)"
