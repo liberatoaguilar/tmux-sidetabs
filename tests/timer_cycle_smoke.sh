@@ -133,10 +133,13 @@ run "SIDETABS_TIMER_TODAY=2026-08-20 '$PLUGIN_DIR/scripts/timer.sh' toggle $wzer
 pass "reset_day 0 never resets and never seeds last_reset"
 
 # =============================================================================
-# 5b. The reserved `untracked` tag has no tags-file row, so its reset day is 0:
+# 5b. The reserved `untracked` tag always has reset day 0, row or no row:
 #     it never auto-resets and never seeds last_reset, however far the fake
 #     dates span a boundary.
 # =============================================================================
+# A hand-written tags-file row for the reserved tag must not give it a reset
+# day either: tag_picker.sh ignores such a row, and so must the cycle logic.
+printf 'untracked\tSneaky\t15\n' >> "$TMPTAGS"
 wunt="$(newwin untrackedwin)"
 run "$PLUGIN_DIR/scripts/tag_set.sh $wunt untracked"
 [ "$(winopt "$wunt" @sidetabs_timer_tag)" = "untracked" ] || fail "untrackedwin: tag not stored"
