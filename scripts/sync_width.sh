@@ -17,6 +17,19 @@
 #      (echoes) are ignored. The source window stays live, so a drag's final
 #      width still propagates and every sidetab converges to the same value.
 # No-op while collapsed. Converges: clamped/odd widths no longer re-propagate.
+#
+# Window resizes are not user resizes. When the window itself changes width
+# (the terminal was resized, a client of another size attached), tmux spreads
+# the difference across the window's panes: shrinking can leave the sidebar 1
+# column wide and growing can hand it a share of the new columns. Saving that
+# as the session width would spread it to every window. So each window's
+# width is remembered (@sidetabs_win_width), and when it changed since the last
+# run the sidebar is put back to its width (expanded or collapsed) instead.
+# A border drag leaves the window width alone, so drags still save and sync.
+# A window narrower than the saved width clamps the restore; the clamped width
+# is remembered (@sidetabs_clamped_width) so the run the restore triggers
+# doesn't save it, and the next window resize restores the full width.
+# Zoomed windows are left alone: resizing a pane would unzoom them.
 set -euo pipefail
 
 CURRENT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
@@ -29,8 +42,46 @@ WINDOW_ID="$1"
 SESSION_ID="$(tmux display-message -p -t "$WINDOW_ID" '#{session_id}' 2>/dev/null)"
 [ -z "$SESSION_ID" ] && exit 0
 
+sidetab="$(find_sidetab_pane "$WINDOW_ID")"
+[ -z "$sidetab" ] && exit 0
+
+default_w="$(get_tmux_option '@sidetabs-expanded-width' "$DEFAULT_EXPANDED_WIDTH")"
+collapsed="$(get_session_option "$SESSION_ID" "$COLLAPSED_OPTION" "0")"
+
+read -r win_w zoomed cur <<< "$(tmux display-message -p -t "$sidetab" \
+    '#{window_width} #{window_zoomed_flag} #{pane_width}' 2>/dev/null)"
+[ -z "${cur:-}" ] && exit 0
+[ "$zoomed" = "1" ] && exit 0
+
+last_win_w="$(tmux show-option -w -t "$WINDOW_ID" -qv "$WIN_WIDTH_OPTION" 2>/dev/null)"
+if [ "$win_w" != "$last_win_w" ]; then
+    tmux set-option -w -t "$WINDOW_ID" -q "$WIN_WIDTH_OPTION" "$win_w"
+    # First sighting of this window: nothing to compare against, carry on.
+    if [ -n "$last_win_w" ]; then
+        if [ "$collapsed" = "1" ]; then
+            target="$(get_tmux_option "@sidetabs-collapsed-width" "$DEFAULT_COLLAPSED_WIDTH")"
+        else
+            target="$(get_session_option "$SESSION_ID" "$WIDTH_OPTION" "$default_w")"
+        fi
+        [ "$cur" != "$target" ] && tmux resize-pane -t "$sidetab" -x "$target" 2>/dev/null || true
+        # A window narrower than the target clamps the resize. Remember the
+        # clamped width so the run our resize triggers doesn't save it.
+        got="$(tmux display-message -p -t "$sidetab" '#{pane_width}' 2>/dev/null)"
+        clamped="$(tmux show-option -w -t "$WINDOW_ID" -qv "$CLAMPED_WIDTH_OPTION" 2>/dev/null)"
+        if [ -n "$got" ] && [ "$got" != "$target" ]; then
+            [ "$got" != "$clamped" ] && tmux set-option -w -t "$WINDOW_ID" -q "$CLAMPED_WIDTH_OPTION" "$got"
+        elif [ -n "$clamped" ]; then
+            tmux set-option -w -t "$WINDOW_ID" -qu "$CLAMPED_WIDTH_OPTION"
+        fi
+        exit 0
+    fi
+fi
+
 # Only sync the expanded width.
-[ "$(get_session_option "$SESSION_ID" "$COLLAPSED_OPTION" "0")" = "1" ] && exit 0
+[ "$collapsed" = "1" ] && exit 0
+
+# Our own clamped restore (above), not a drag: leave the saved width alone.
+[ "$cur" = "$(tmux show-option -w -t "$WINDOW_ID" -qv "$CLAMPED_WIDTH_OPTION" 2>/dev/null)" ] && exit 0
 
 # Suppression guard: while armed, ignore layout-changed events from windows OTHER
 # than the one that owns the guard. Those are the echoes of our own propagation;
@@ -43,12 +94,6 @@ if [ "$now" -lt "$guard_until" ] && [ "$WINDOW_ID" != "$guard_win" ]; then
     exit 0
 fi
 
-sidetab="$(find_sidetab_pane "$WINDOW_ID")"
-[ -z "$sidetab" ] && exit 0
-
-default_w="$(get_tmux_option '@sidetabs-expanded-width' "$DEFAULT_EXPANDED_WIDTH")"
-cur="$(tmux display-message -p -t "$sidetab" '#{pane_width}' 2>/dev/null)"
-[ -z "$cur" ] && exit 0
 [ "$cur" = "$(get_session_option "$SESSION_ID" "$WIDTH_OPTION" "$default_w")" ] && exit 0
 
 # Serialize: one sync at a time per session so the width read-modify-write can't
