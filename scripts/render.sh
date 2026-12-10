@@ -82,11 +82,13 @@ set_pane_option "$MY_PANE_ID" "$RENDER_PID_OPTION" "$$"
 # the sidebar, then click a row). Clicks-only modes (1000 + SGR 1006); no
 # 1002/1003 motion tracking, so no motion spam.
 MOUSE_ON="$(get_tmux_option '@sidetabs-mouse' "$DEFAULT_MOUSE")"
-SAVED_STTY=""
 MOUSE_READER_PID=""
+# Keys typed into the sidebar must never echo, mouse mode or not: an unchanged
+# frame is not repainted (main loop), so stray input would stay on screen.
+SAVED_STTY="$(stty -g 2>/dev/null || true)"
+stty -echo 2>/dev/null || true
 if [ "$MOUSE_ON" = "on" ]; then
-    SAVED_STTY="$(stty -g 2>/dev/null || true)"
-    stty -echo -icanon min 1 time 0 2>/dev/null || true
+    stty -icanon min 1 time 0 2>/dev/null || true
     # From a subshell, like every terminal write this long-lived shell makes:
     # see the frame draw in the main loop for why the parent never writes.
     ( printf '\033[?1000h\033[?1006h' ) 2>/dev/null
@@ -507,11 +509,15 @@ get_icon() {
 }
 
 # Serialize ROW_WIN (line-index -> window_id) to a per-pane option so the
-# background mouse_reader can resolve clicks. Only called in mouse mode.
+# background mouse_reader can resolve clicks. Only called in mouse mode, and
+# only written when it changed: every set-option makes tmux redraw every
+# attached client, which drops mouse selections in terminals like Alacritty.
+LAST_ROWMAP=""
 write_rowmap() {
     local k m=""
     for k in "${!ROW_WIN[@]}"; do m="${m}${k}:${ROW_WIN[$k]} "; done
-    set_pane_option "$MY_PANE_ID" "$ROWMAP_OPTION" "$m"
+    [ "$m" = "$LAST_ROWMAP" ] && return 0
+    set_pane_option "$MY_PANE_ID" "$ROWMAP_OPTION" "$m" && LAST_ROWMAP="$m"
 }
 
 # One tmux round-trip per loop iteration: visibility + everything build_lines
@@ -740,12 +746,13 @@ build_lines() {
 # anything here would let its SIGCHLD interrupt the frame write — see the
 # comment at the main loop.
 draw_lines() {
-    printf '\033[H'
-    local line
+    local line rc=0
+    printf '\033[H' || rc=1
     for line in "${LINES[@]}"; do
-        printf '%s\033[K\n' "$line"
+        printf '%s\033[K\n' "$line" || rc=1
     done
-    printf '\033[J'
+    printf '\033[J' || rc=1
+    return "$rc"
 }
 
 # Background click handler (mouse mode), run as a child so the main loop stays
@@ -801,8 +808,16 @@ if [ "$MOUSE_ON" = "on" ]; then
 fi
 
 RULE_WIDTH=""; RULE_LINE=""
+# Last frame drawn. An unchanged frame is not repainted: rewriting identical
+# rows every tick makes some terminals (Alacritty, at least) drop a mouse
+# selection that touches those rows. Width is part of the key so a resize
+# still forces a repaint. SIDETABS_REPAINT_ALWAYS=1 (tests) restores the
+# repaint-every-tick behaviour.
+LAST_FRAME=""
 
-# Main loop. Every iteration rebuilds and redraws; only the sleep differs:
+# Main loop. Every iteration rebuilds; the frame is drawn only when it differs
+# from the last one drawn successfully (LAST_FRAME, set up above). Only the
+# sleep differs:
 # visible sidebars tick fast (live timers, activity), hidden ones sleep
 # HIDDEN_TICK_SECS and are woken early by refresh.sh's USR1. Two things keep a
 # USR1 from being LOST. A USR1 that lands during the sleep KILLs it (trap).
@@ -842,9 +857,9 @@ RULE_WIDTH=""; RULE_LINE=""
 #     way (builtins only). The wake is not lost: it is held until the
 #     subshell exits (see above).
 #   - If a draw ever does fail, the dirty stdio state dies with the subshell
-#     instead of poisoning every later fork here, and the next tick repaints
-#     the whole frame (home, clear-to-EOL per line, clear below), so it
-#     self-heals.
+#     instead of poisoning every later fork here. draw_lines then returns
+#     non-zero, LAST_FRAME is cleared, and the next tick repaints the whole
+#     frame (home, clear-to-EOL per line, clear below), so it self-heals.
 #   - 2>/dev/null keeps such a one-off error out of the sidebar itself (as
 #     does the stderr redirect after setup, which covers the rest of this
 #     shell).
@@ -856,7 +871,14 @@ while true; do
     read_state
     VISIBLE=0; is_visible && VISIBLE=1
     build_lines
-    ( draw_lines ) 2>/dev/null
+    printf -v FRAME '%s\n' "$WIDTH" "${LINES[@]}"
+    if [ "$FRAME" != "$LAST_FRAME" ] || [ -n "${SIDETABS_REPAINT_ALWAYS:-}" ]; then
+        if ( draw_lines ) 2>/dev/null; then
+            LAST_FRAME="$FRAME"
+        else
+            LAST_FRAME=""   # a failed draw repaints on the next tick
+        fi
+    fi
     if [ "$VISIBLE" = "1" ]; then
         interruptible_sleep 0.5
     else

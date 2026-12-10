@@ -37,6 +37,11 @@
 # Uses -f /dev/null so ~/.tmux.conf can't autoload other copies of the plugin.
 set -euo pipefail
 
+# This test needs the sidebar writing a frame every tick to fill the pty
+# queue; render.sh normally skips unchanged frames. The test server inherits
+# this from our environment.
+export SIDETABS_REPAINT_ALWAYS=1
+
 SOCKET="sidetab_test_$$"
 PLUGIN_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 RAW="${TMPDIR:-/tmp}/sidetab_eintr_raw_$$"
