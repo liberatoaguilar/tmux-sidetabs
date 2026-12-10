@@ -37,7 +37,9 @@ A persistent left-side window-list sidebar for tmux. Inspired by [cmux](https://
 
 ## Requirements
 
-- tmux 3.4+ (uses `set-hook`, per-pane user options, `split-window -f`)
+- tmux 3.6+ (uses `set-hook`, per-pane user options, `split-window -f`).
+  On 3.4 and 3.5 the sidebar renders blank: `display-message -p` escapes the
+  0x1f field separator the scripts split on.
 - bash
 - TPM
 
@@ -720,3 +722,7 @@ cannot leak in:
 ./tests/timer_cycle_smoke.sh     # per-tag billing-cycle auto reset
 ./tests/resurrect_complex_e2e.sh # multi-pane layouts across a real resurrect save/restore
 ```
+
+## License
+
+MIT. See [LICENSE](LICENSE).
