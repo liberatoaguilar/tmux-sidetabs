@@ -90,6 +90,7 @@ DEFAULT_SKIP_NAV="on"
 DEFAULT_MOUSE="off"
 DEFAULT_ICONS="on"
 DEFAULT_SEARCH_KEY="/"
+DEFAULT_SEARCH_FOCUS="sidebar"   # where a search pick lands: sidebar | pane
 REFRESH_DEBOUNCE_MS="100"
 
 # Hidden-sidebar self-heal tick (seconds). Sidebars nobody is viewing block on
