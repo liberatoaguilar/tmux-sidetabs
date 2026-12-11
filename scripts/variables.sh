@@ -105,6 +105,13 @@ HIDDEN_TICK_SECS="5"
 SYNC_GUARD_OPTION="@sidetabs_sync_until"  # epoch ms until which echo-sync is suppressed
 SYNC_GUARD_WIN_OPTION="@sidetabs_sync_win" # window that owns the guard (stays live)
 SYNC_GUARD_MS="250"
+# Window width seen by the last sync_width.sh run in that window. A change means
+# tmux resized the window (not a border drag), so the sidebar is restored, not saved.
+WIN_WIDTH_OPTION="@sidetabs_win_width"
+# Width a restore was clamped to because the window was too narrow for the saved
+# width. The layout-changed run that the restore itself triggers sees the same
+# window width and must not save this as if it were a drag.
+CLAMPED_WIDTH_OPTION="@sidetabs_clamped_width"
 
 # Per-window user options (flag/timer state; interpolated in list-windows -F,
 # so render reads them with zero extra tmux calls). Session-only: tmux-resurrect
