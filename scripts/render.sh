@@ -454,7 +454,11 @@ emit_summary() {
     at="$CACHE_AT"
     case "$at" in ''|*[!0-9]*) at=0 ;; esac
 
-    if [ "$CACHE_WIN" != "$wid" ] || [ "$((now - at))" -ge "$SUMMARY_TTL_MS" ]; then
+    # The TTL is timed with this renderer's own clock (SUMMARY_LOCAL_AT), and
+    # the session cache options are written only when a value changed: every
+    # set-option makes tmux redraw every attached client, and a full redraw
+    # every TTL clears mouse selections in terminals like Alacritty.
+    if [ "$CACHE_WIN" != "$wid" ] || [ "$((now - ${SUMMARY_LOCAL_AT:-0}))" -ge "$SUMMARY_TTL_MS" ]; then
         local paths p br sub
         gitraw=""; dirsraw=""
         # Content-pane cwds, active pane first. Use the first that's a git repo
@@ -485,10 +489,13 @@ emit_summary() {
                     if (!(p in seen)) { seen[p]=1; out=(out=="" ? p : out " | " p) }
                 } END { print out }' | tr -d '\000-\037')"
 
-        set_session_option "$SESSION_ID" "$SUMMARY_CACHE_WIN" "$wid"
-        set_session_option "$SESSION_ID" "$SUMMARY_CACHE_AT" "$now"
-        set_session_option "$SESSION_ID" "$SUMMARY_CACHE_GIT" "$gitraw"
-        set_session_option "$SESSION_ID" "$SUMMARY_CACHE_DIRS" "$dirsraw"
+        SUMMARY_LOCAL_AT="$now"
+        if [ "$CACHE_WIN" != "$wid" ] || [ "$gitraw" != "$CACHE_GIT" ] || [ "$dirsraw" != "$CACHE_DIRS" ]; then
+            set_session_option "$SESSION_ID" "$SUMMARY_CACHE_WIN" "$wid"
+            set_session_option "$SESSION_ID" "$SUMMARY_CACHE_AT" "$now"
+            set_session_option "$SESSION_ID" "$SUMMARY_CACHE_GIT" "$gitraw"
+            set_session_option "$SESSION_ID" "$SUMMARY_CACHE_DIRS" "$dirsraw"
+        fi
     fi
 
     [ -n "$gitraw" ]  && { emit_summary_icon "$GIT_ICON" "$gitraw" "$width" head; LINES+=("$ROW"); }
