@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Window search/jump popup body. Run inside `display-popup -E` with the
 # originating session id as $1. Lists the session's windows for fzf; on pick,
-# selects the window and focuses its sidebar pane.
+# selects the window and focuses its sidebar pane, or its content pane when
+# @sidetabs-search-focus is "pane".
 #
 # Test hooks (skip fzf):
 #   SIDETABS_SEARCH_LIST=1     print candidate lines and exit
@@ -43,11 +44,23 @@ candidates() {
                  -F "#{window_id}${TAB}#{window_index}${TAB}#{window_name}" 2>/dev/null)
 }
 
-# Switch to window $1 and focus its sidebar pane.
+# Switch to window $1 and focus its sidebar pane, or, with
+# @sidetabs-search-focus "pane", the content pane the window last had active.
+# If the window was left with its sidebar active, that is the window's last
+# pane (last-pane); a window that never had another pane active falls back to
+# the pane right of the sidebar.
 do_pick() {
-    local wid="$1" sp
+    local wid="$1" sp focus
     [ -z "$wid" ] && return 0
     tmux select-window -t "$wid" 2>/dev/null || return 0
+    focus="$(get_tmux_option "@sidetabs-search-focus" "$DEFAULT_SEARCH_FOCUS")"
+    if [ "$focus" = "pane" ]; then
+        if [ "$(tmux display-message -p -t "$wid" '#{@is_sidetab}' 2>/dev/null)" = "1" ]; then
+            tmux last-pane -t "$wid" 2>/dev/null \
+                || tmux select-pane -t "$wid" -R 2>/dev/null || true
+        fi
+        return 0
+    fi
     sp="$(find_sidetab_pane "$wid")"
     [ -n "$sp" ] && tmux select-pane -t "$sp" 2>/dev/null || true
 }
