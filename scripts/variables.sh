@@ -89,6 +89,7 @@ DEFAULT_TOGGLE_KEY="Tab"
 DEFAULT_SKIP_NAV="on"
 DEFAULT_MOUSE="off"
 DEFAULT_ICONS="on"
+DEFAULT_FLAGS_POSITION="name"   # window flags (* - Z) after the name, or "index": after the number
 DEFAULT_SEARCH_KEY="/"
 REFRESH_DEBOUNCE_MS="100"
 

@@ -172,6 +172,10 @@ header_fg="$(get_tmux_option '@sidetabs-header-fg' '#2e3440')"
 summary_fg="$(get_tmux_option '@sidetabs-summary-fg' '#81a1c1')"
 summary_on="$(get_tmux_option '@sidetabs-summary' 'on')"
 icons_on="$(get_tmux_option '@sidetabs-icons' "$DEFAULT_ICONS")"
+# Where the window flags (* current, - last, Z zoomed) go: after the name (where
+# a long name can truncate them away) or right after the number, before the
+# separator, where they are never truncated.
+flags_pos="$(get_tmux_option '@sidetabs-flags-position' "$DEFAULT_FLAGS_POSITION")"
 flag_fg="$(get_tmux_option '@sidetabs-flag-fg' '#2e3440')"
 flag_colors="$(get_tmux_option '@sidetabs-flag-colors' "$DEFAULT_FLAG_COLORS")"
 agent_done_fg="$(get_tmux_option '@sidetabs-agent-done-fg' "$DEFAULT_AGENT_DONE_FG")"
@@ -336,9 +340,13 @@ emit_row() {
         done)    stat_seg=" ${AGENT_DONE_FG}${AGENT_DONE_ICON}${seg}"; stat_w=2 ;;
     esac
 
+    # Flags after the number ("index") are never truncated; after the name
+    # (default) they go with it when a long name is cut.
+    local iflags=""
+    if [ "$flags_pos" = "index" ]; then iflags="$flags"; flags=""; fi
     nm=" ${name}"
     [ -n "$flags" ] && nm="${nm} ${flags}"
-    used=$((1 + ${#idx} + 1 + 1 + icon_w + ${#nm} + note_w + stat_w + 1))
+    used=$((1 + ${#idx} + ${#iflags} + 1 + 1 + icon_w + ${#nm} + note_w + stat_w + 1))
     if [ "$used" -gt "$avail" ]; then
         # Shrink in a fixed order so a narrow sidebar (or a wide custom note
         # icon) degrades predictably instead of spilling the cap+arrow onto the
@@ -352,7 +360,7 @@ emit_row() {
         local over=$((used - avail)) newlen
         newlen=$((${#nm} - over)); [ "$newlen" -lt 0 ] && newlen=0
         nm="${nm:0:newlen}"
-        used=$((1 + ${#idx} + 1 + 1 + icon_w + ${#nm} + note_w + stat_w + 1))
+        used=$((1 + ${#idx} + ${#iflags} + 1 + 1 + icon_w + ${#nm} + note_w + stat_w + 1))
         if [ "$used" -gt "$avail" ] && [ "$icon_w" -gt 0 ]; then
             icon_seg="$icon"; icon_w=$((icon_w - 1)); used=$((used - 1))
             if [ "$used" -gt "$avail" ]; then
@@ -381,8 +389,8 @@ emit_row() {
     pad=$((avail - used)); [ "$pad" -lt 0 ] && pad=0
     printf -v spaces '%*s' "$pad" ''
 
-    printf -v ROW '%s %s%s%s %s%s%s%s%s %s%s%s%s' \
-        "$seg" "$BOLD" "$idx" "$NOBOLD" "$THIN" "$icon_seg" "$nm" "$note_seg" "$stat_seg" "$spaces" "$cap" "$ARROW" "$RESET"
+    printf -v ROW '%s %s%s%s%s %s%s%s%s%s %s%s%s%s' \
+        "$seg" "$BOLD" "$idx" "$NOBOLD" "$iflags" "$THIN" "$icon_seg" "$nm" "$note_seg" "$stat_seg" "$spaces" "$cap" "$ARROW" "$RESET"
 }
 
 # seconds -> HH:MM:SS (pure bash arithmetic; hours may exceed 99). Sets HMS.
